@@ -36,6 +36,13 @@ import {
   getImagesMap,
   saveImageData,
 } from './media.js';
+import {
+  applyFormatAction,
+  getChecklistStats,
+  handleListEnter,
+  renderNotesHtml,
+  toggleChecklistItem,
+} from './editor.js';
 
 const THEME_KEY = 'life-jira-theme';
 
@@ -51,6 +58,7 @@ let pendingAddedImageIds = [];
 let pendingRemovedImageIds = [];
 let lightboxImages = [];
 let lightboxIndex = 0;
+let notesPreviewMode = false;
 let toastTimer = null;
 
 // DOM refs
@@ -77,6 +85,9 @@ const els = {
   taskId: document.getElementById('task-id'),
   taskTitleInput: document.getElementById('task-title-input'),
   taskDescInput: document.getElementById('task-desc-input'),
+  taskDescPreview: document.getElementById('task-desc-preview'),
+  notesToolbar: document.getElementById('notes-toolbar'),
+  btnNotesPreview: document.getElementById('btn-notes-preview'),
   taskDueInput: document.getElementById('task-due-input'),
   duePresets: document.getElementById('due-presets'),
   taskPhotoInput: document.getElementById('task-photo-input'),
@@ -227,6 +238,14 @@ function render() {
                       <span>${escapeHtml(due.label)}</span>
                     </span>`
                   : '';
+                const checkStats = getChecklistStats(task.description);
+                const checkHtml =
+                  checkStats.total > 0
+                    ? `<span class="check-progress-badge ${checkStats.done === checkStats.total ? 'all-done' : ''}">&#9745; ${checkStats.done}/${checkStats.total}</span>`
+                    : '';
+                const notesHtml = task.description
+                  ? renderNotesHtml(task.description, { interactive: true, taskId: task.id })
+                  : '';
                 const advanceHtml = nextCol
                   ? `<button class="card-advance" type="button" data-advance-id="${escapeHtml(task.id)}" title="Move to ${escapeHtml(nextCol.title)}">
                       <span>${escapeHtml(nextCol.title)}</span>
@@ -258,6 +277,11 @@ function render() {
                   `;
                 }
 
+                const metaBadgesHtml =
+                  dueHtml || checkHtml
+                    ? `<div class="card-meta-badges">${dueHtml}${checkHtml}</div>`
+                    : '';
+
                 return `
                   <article class="task-card priority-${escapeHtml(task.priority)}" data-task-id="${escapeHtml(task.id)}" data-priority="${escapeHtml(task.priority)}" tabindex="0">
                     <div class="card-top">
@@ -271,15 +295,11 @@ function render() {
                       </button>
                     </div>
                     <h3 class="card-title">${escapeHtml(task.title)}</h3>
-                    ${
-                      task.description
-                        ? `<p class="card-desc">${escapeHtml(task.description)}</p>`
-                        : ''
-                    }
+                    ${notesHtml ? `<div class="card-desc">${notesHtml}</div>` : ''}
                     ${thumbsHtml}
                     ${
-                      dueHtml || advanceHtml
-                        ? `<div class="card-actions">${dueHtml}${advanceHtml}</div>`
+                      metaBadgesHtml || advanceHtml
+                        ? `<div class="card-actions">${metaBadgesHtml}${advanceHtml}</div>`
                         : ''
                     }
                   </article>
@@ -411,6 +431,31 @@ function closeLightbox() {
   lightboxImages = [];
 }
 
+function autoResizeNotes() {
+  els.taskDescInput.style.height = 'auto';
+  const nextHeight = Math.min(260, Math.max(96, els.taskDescInput.scrollHeight));
+  els.taskDescInput.style.height = `${nextHeight}px`;
+}
+
+function renderNotesPreview() {
+  const html = renderNotesHtml(els.taskDescInput.value, { interactive: true });
+  els.taskDescPreview.innerHTML =
+    html || '<span class="notes-preview-empty">No notes yet. Switch back to Edit to add lists or details.</span>';
+}
+
+function setNotesPreviewMode(enabled) {
+  notesPreviewMode = Boolean(enabled);
+  els.taskDescInput.classList.toggle('hidden', notesPreviewMode);
+  els.taskDescPreview.classList.toggle('hidden', !notesPreviewMode);
+  els.btnNotesPreview.classList.toggle('active', notesPreviewMode);
+  els.btnNotesPreview.textContent = notesPreviewMode ? 'Edit' : 'Preview';
+  if (notesPreviewMode) {
+    renderNotesPreview();
+  } else {
+    autoResizeNotes();
+  }
+}
+
 function openCreateTaskModal(defaultColId = activeColumnId) {
   editingTaskId = null;
   modalColumnId = defaultColId || getSortedColumns(state)[0]?.id;
@@ -429,11 +474,15 @@ function openCreateTaskModal(defaultColId = activeColumnId) {
   els.btnDeleteTask.classList.add('hidden');
   els.btnSaveTask.textContent = 'Create Task';
 
+  setNotesPreviewMode(false);
   renderModalPickers();
   renderModalPhotos();
   updateModalRankControls();
   els.taskModal.classList.remove('hidden');
-  requestAnimationFrame(() => els.taskTitleInput.focus());
+  requestAnimationFrame(() => {
+    autoResizeNotes();
+    els.taskTitleInput.focus();
+  });
 }
 
 function openEditTaskModal(taskId) {
@@ -458,10 +507,12 @@ function openEditTaskModal(taskId) {
   els.btnDeleteTask.classList.remove('hidden');
   els.btnSaveTask.textContent = 'Save';
 
+  setNotesPreviewMode(false);
   renderModalPickers();
   renderModalPhotos();
   updateModalRankControls();
   els.taskModal.classList.remove('hidden');
+  requestAnimationFrame(() => autoResizeNotes());
 
   if (modalImages.some((img) => !getCachedImageData(img.id))) {
     getImagesMap(modalImages.map((img) => img.id)).then(() => {
@@ -611,6 +662,24 @@ els.board.addEventListener('click', (e) => {
 
   if (e.target.closest('.drag-handle')) return;
 
+  const checkBtn = e.target.closest('.md-check-btn[data-check-task]');
+  if (checkBtn) {
+    e.stopPropagation();
+    const taskId = checkBtn.dataset.checkTask;
+    const idx = Number(checkBtn.dataset.checkIdx);
+    const task = state.tasks.find((t) => t.id === taskId);
+    if (task) {
+      const nextDesc = toggleChecklistItem(task.description, idx);
+      setState(updateTask(state, taskId, { description: nextDesc }));
+    }
+    return;
+  }
+
+  if (e.target.closest('a[href]')) {
+    e.stopPropagation();
+    return;
+  }
+
   const photoBtn = e.target.closest('[data-open-photo-task]');
   if (photoBtn) {
     e.stopPropagation();
@@ -710,6 +779,70 @@ els.duePresets.addEventListener('click', (e) => {
   if (!btn) return;
   const offset = btn.dataset.dueOffset;
   els.taskDueInput.value = offset === 'clear' ? '' : getLocalDateString(Number(offset));
+});
+
+// Notes smart list continuation, auto-grow, toolbar & interactive preview
+function tryApplyListEnter(event) {
+  const res = handleListEnter(
+    els.taskDescInput.value,
+    els.taskDescInput.selectionStart,
+    els.taskDescInput.selectionEnd
+  );
+  if (!res) return;
+  event.preventDefault();
+  els.taskDescInput.value = res.value;
+  els.taskDescInput.setSelectionRange(res.caret, res.caret);
+  autoResizeNotes();
+}
+
+els.taskDescInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    tryApplyListEnter(e);
+  }
+});
+
+els.taskDescInput.addEventListener('beforeinput', (e) => {
+  if (e.inputType === 'insertLineBreak') {
+    tryApplyListEnter(e);
+  }
+});
+
+els.taskDescInput.addEventListener('input', autoResizeNotes);
+
+// Keep iOS keyboard open & selection intact when tapping formatting buttons
+els.notesToolbar.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('[data-fmt]')) {
+    e.preventDefault();
+  }
+});
+
+els.notesToolbar.addEventListener('click', (e) => {
+  const fmtBtn = e.target.closest('[data-fmt]');
+  if (!fmtBtn) return;
+
+  if (notesPreviewMode) {
+    setNotesPreviewMode(false);
+  }
+  const input = els.taskDescInput;
+  const start = input.selectionStart ?? input.value.length;
+  const end = input.selectionEnd ?? input.value.length;
+  const next = applyFormatAction(input.value, start, end, fmtBtn.dataset.fmt);
+  input.value = next.value;
+  input.focus();
+  input.setSelectionRange(next.start, next.end);
+  autoResizeNotes();
+});
+
+els.btnNotesPreview.addEventListener('click', () => {
+  setNotesPreviewMode(!notesPreviewMode);
+});
+
+els.taskDescPreview.addEventListener('click', (e) => {
+  const checkBtn = e.target.closest('.md-check-btn[data-check-idx]');
+  if (!checkBtn) return;
+  const idx = Number(checkBtn.dataset.checkIdx);
+  els.taskDescInput.value = toggleChecklistItem(els.taskDescInput.value, idx);
+  renderNotesPreview();
 });
 
 els.taskPhotoInput.addEventListener('change', async (e) => {

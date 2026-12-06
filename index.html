@@ -88,10 +88,20 @@
           <input id="task-title-input" class="input" type="text" required maxlength="140" placeholder="What needs to get done?" autocomplete="off" />
         </label>
 
-        <label class="field">
-          <span class="field-label">Notes <span class="muted">(optional)</span></span>
-          <textarea id="task-desc-input" class="input textarea" rows="3" placeholder="Details, links, next step..."></textarea>
-        </label>
+        <div class="field">
+          <div class="notes-header">
+            <label class="field-label" for="task-desc-input">Notes <span class="muted">(optional)</span></label>
+            <div id="notes-toolbar" class="notes-toolbar" role="toolbar" aria-label="Notes formatting">
+              <button type="button" class="fmt-btn" data-fmt="ol" title="Numbered list" aria-label="Numbered list">1.</button>
+              <button type="button" class="fmt-btn" data-fmt="ul" title="Bullet list" aria-label="Bullet list">&bull;</button>
+              <button type="button" class="fmt-btn" data-fmt="check" title="Checklist" aria-label="Checklist">&#9745;</button>
+              <button type="button" class="fmt-btn fmt-bold" data-fmt="bold" title="Bold" aria-label="Bold">B</button>
+              <button type="button" id="btn-notes-preview" class="fmt-btn fmt-mode" title="Toggle preview">Preview</button>
+            </div>
+          </div>
+          <textarea id="task-desc-input" class="input textarea notes-textarea" rows="4" placeholder="Type 1. or - for auto-lists, or tap a button above..."></textarea>
+          <div id="task-desc-preview" class="notes-preview hidden"></div>
+        </div>
 
         <div class="field">
           <span class="field-label">Priority</span>
