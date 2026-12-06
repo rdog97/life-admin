@@ -27,6 +27,8 @@
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 18px;
+  --ease-snappy: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
@@ -1357,6 +1359,262 @@ button {
 .card-desc a {
   color: var(--primary);
   text-decoration: underline;
+}
+
+/* Tactile Press & Micro-Animations */
+.icon-btn,
+.secondary-btn,
+.danger-btn,
+.chip,
+.col-tab,
+.seg-btn,
+.col-pick-btn,
+.preset-btn,
+.fmt-btn,
+.card-advance,
+.photo-add-btn {
+  transition: transform 110ms var(--ease-snappy), background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.icon-btn:active:not(:disabled),
+.secondary-btn:active:not(:disabled),
+.danger-btn:active:not(:disabled),
+.chip:active,
+.col-tab:active,
+.seg-btn:active,
+.col-pick-btn:active,
+.preset-btn:active,
+.fmt-btn:active,
+.card-advance:active,
+.photo-add-btn:active {
+  transform: scale(0.95);
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes fadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes sheetSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes sheetSlideOut {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(22px);
+  }
+}
+
+@keyframes modalScaleIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes modalScaleOut {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+@keyframes filterSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes cardEnter {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cardLand {
+  0% {
+    transform: scale(0.97);
+    box-shadow: 0 0 0 2px var(--primary), var(--shadow-md);
+  }
+  65% {
+    transform: scale(1.012);
+    box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.35), var(--shadow-sm);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: var(--shadow-sm);
+  }
+}
+
+@keyframes cardExitRight {
+  to {
+    opacity: 0;
+    transform: translateX(26px) scale(0.97);
+  }
+}
+
+@keyframes checkPop {
+  0% { transform: scale(0.8); }
+  55% { transform: scale(1.22); }
+  100% { transform: scale(1); }
+}
+
+@keyframes countBump {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.24); }
+  100% { transform: scale(1); }
+}
+
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 14px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes toastOut {
+  from {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.96);
+  }
+}
+
+@keyframes lightboxImgIn {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.filter-bar:not(.hidden) {
+  animation: filterSlideIn 150ms var(--ease-snappy);
+}
+
+.modal-backdrop:not(.hidden) {
+  animation: fadeIn 150ms ease forwards;
+}
+
+.modal-backdrop:not(.hidden) .sheet {
+  animation: sheetSlideIn 190ms var(--ease-snappy) forwards;
+}
+
+.modal-backdrop.is-closing {
+  animation: fadeOut 130ms ease forwards;
+  pointer-events: none;
+}
+
+.modal-backdrop.is-closing .sheet {
+  animation: sheetSlideOut 130ms ease forwards;
+}
+
+.lightbox:not(.hidden) {
+  animation: fadeIn 150ms ease forwards;
+}
+
+.lightbox:not(.hidden) .lightbox-img {
+  animation: lightboxImgIn 180ms var(--ease-snappy) forwards;
+}
+
+.lightbox.is-closing {
+  animation: fadeOut 130ms ease forwards;
+  pointer-events: none;
+}
+
+.task-card.anim-enter {
+  animation: cardEnter 190ms var(--ease-snappy);
+}
+
+.task-card.anim-land {
+  animation: cardLand 260ms var(--ease-snappy);
+}
+
+.task-card.anim-exit-right {
+  animation: cardExitRight 120ms ease forwards;
+  pointer-events: none;
+}
+
+.md-check-item.anim-check .md-check-box {
+  animation: checkPop 200ms var(--ease-spring);
+}
+
+.column-count.anim-bump,
+.tab-count.anim-bump {
+  animation: countBump 220ms var(--ease-spring);
+}
+
+.toast:not(.hidden) {
+  animation: toastIn 170ms var(--ease-snappy) forwards;
+}
+
+.toast.is-hiding {
+  animation: toastOut 140ms ease forwards;
+}
+
+@media (min-width: 768px) {
+  .modal-backdrop:not(.hidden) .sheet {
+    animation: modalScaleIn 170ms var(--ease-snappy) forwards;
+  }
+
+  .modal-backdrop.is-closing .sheet {
+    animation: modalScaleOut 120ms ease forwards;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 .rank-row {

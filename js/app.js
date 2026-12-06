@@ -60,6 +60,10 @@ let lightboxImages = [];
 let lightboxIndex = 0;
 let notesPreviewMode = false;
 let toastTimer = null;
+let toastHideTimer = null;
+let pendingCardAnim = null; // { taskId, type: 'enter' | 'land' }
+let pendingBumpColumns = new Set();
+let pendingCheckAnim = null; // { taskId, idx }
 
 // DOM refs
 const els = {
@@ -133,13 +137,48 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+function prefersReducedMotion() {
+  return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+}
+
+function animateModalClose(modalEl, onDone) {
+  if (modalEl.classList.contains('hidden')) {
+    onDone?.();
+    return;
+  }
+  if (prefersReducedMotion()) {
+    modalEl.classList.remove('is-closing');
+    modalEl.classList.add('hidden');
+    onDone?.();
+    return;
+  }
+  if (modalEl.classList.contains('is-closing')) return;
+  modalEl.classList.add('is-closing');
+  setTimeout(() => {
+    modalEl.classList.remove('is-closing');
+    modalEl.classList.add('hidden');
+    onDone?.();
+  }, 130);
+}
+
 function showToast(message) {
+  clearTimeout(toastTimer);
+  clearTimeout(toastHideTimer);
+  els.toast.classList.remove('is-hiding');
   els.toast.textContent = message;
   els.toast.classList.remove('hidden');
-  clearTimeout(toastTimer);
+
   toastTimer = setTimeout(() => {
-    els.toast.classList.add('hidden');
-  }, 2400);
+    if (prefersReducedMotion()) {
+      els.toast.classList.add('hidden');
+      return;
+    }
+    els.toast.classList.add('is-hiding');
+    toastHideTimer = setTimeout(() => {
+      els.toast.classList.remove('is-hiding');
+      els.toast.classList.add('hidden');
+    }, 140);
+  }, 2200);
 }
 
 function maybeCelebrateDone(prevColumnId, nextColumnId, nextState) {
@@ -201,10 +240,11 @@ function render() {
     .map((col) => {
       const count = getColumnTasks(state, col.id, filters).length;
       const isActive = col.id === activeColumnId;
+      const bumpClass = pendingBumpColumns.has(col.id) ? ' anim-bump' : '';
       return `
         <button class="col-tab ${isActive ? 'active' : ''}" type="button" data-col-tab="${escapeHtml(col.id)}">
           <span>${escapeHtml(col.title)}</span>
-          <span class="tab-count">${count}</span>
+          <span class="tab-count${bumpClass}">${count}</span>
         </button>
       `;
     })
@@ -282,8 +322,13 @@ function render() {
                     ? `<div class="card-meta-badges">${dueHtml}${checkHtml}</div>`
                     : '';
 
+                const cardAnimClass =
+                  pendingCardAnim && pendingCardAnim.taskId === task.id
+                    ? ` anim-${pendingCardAnim.type}`
+                    : '';
+
                 return `
-                  <article class="task-card priority-${escapeHtml(task.priority)}" data-task-id="${escapeHtml(task.id)}" data-priority="${escapeHtml(task.priority)}" tabindex="0">
+                  <article class="task-card priority-${escapeHtml(task.priority)}${cardAnimClass}" data-task-id="${escapeHtml(task.id)}" data-priority="${escapeHtml(task.priority)}" tabindex="0">
                     <div class="card-top">
                       <div class="card-meta">
                         <span class="task-key">${escapeHtml(task.key)}</span>
@@ -307,12 +352,13 @@ function render() {
               })
               .join('');
 
+      const colBumpClass = pendingBumpColumns.has(col.id) ? ' anim-bump' : '';
       return `
         <section class="column" data-column-id="${escapeHtml(col.id)}">
           <div class="column-header">
             <div class="column-heading">
               <h2 class="column-title">${escapeHtml(col.title)}</h2>
-              <span class="column-count">${tasks.length}</span>
+              <span class="column-count${colBumpClass}">${tasks.length}</span>
             </div>
             <button class="col-add-btn" type="button" data-add-col="${escapeHtml(col.id)}" aria-label="Add task to ${escapeHtml(col.title)}" title="Add task">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
@@ -323,6 +369,19 @@ function render() {
       `;
     })
     .join('');
+
+  if (pendingCheckAnim) {
+    const { taskId, idx } = pendingCheckAnim;
+    const btn = els.board.querySelector(
+      `.md-check-btn[data-check-task="${CSS.escape(taskId)}"][data-check-idx="${idx}"]`
+    );
+    btn?.closest('.md-check-item')?.classList.add('anim-check');
+  }
+
+  // Clear one-shot animations after applying them
+  pendingCardAnim = null;
+  pendingBumpColumns = new Set();
+  pendingCheckAnim = null;
 
   if (!els.settingsModal.classList.contains('hidden')) {
     renderColumnsManager();
@@ -406,6 +465,7 @@ async function openLightbox(imagesList, startIdx = 0) {
   lightboxImages = imagesList;
   lightboxIndex = Math.max(0, Math.min(startIdx, imagesList.length - 1));
   await renderLightbox();
+  els.lightboxModal.classList.remove('is-closing');
   els.lightboxModal.classList.remove('hidden');
 }
 
@@ -426,9 +486,10 @@ async function renderLightbox() {
 }
 
 function closeLightbox() {
-  els.lightboxModal.classList.add('hidden');
-  els.lightboxImg.src = '';
-  lightboxImages = [];
+  animateModalClose(els.lightboxModal, () => {
+    els.lightboxImg.src = '';
+    lightboxImages = [];
+  });
 }
 
 function autoResizeNotes() {
@@ -478,6 +539,7 @@ function openCreateTaskModal(defaultColId = activeColumnId) {
   renderModalPickers();
   renderModalPhotos();
   updateModalRankControls();
+  els.taskModal.classList.remove('is-closing');
   els.taskModal.classList.remove('hidden');
   requestAnimationFrame(() => {
     autoResizeNotes();
@@ -511,6 +573,7 @@ function openEditTaskModal(taskId) {
   renderModalPickers();
   renderModalPhotos();
   updateModalRankControls();
+  els.taskModal.classList.remove('is-closing');
   els.taskModal.classList.remove('hidden');
   requestAnimationFrame(() => autoResizeNotes());
 
@@ -525,11 +588,11 @@ function closeTaskModal({ discardPending = true } = {}) {
   if (discardPending && pendingAddedImageIds.length > 0) {
     deleteImagesData(pendingAddedImageIds);
   }
-  els.taskModal.classList.add('hidden');
   editingTaskId = null;
   modalImages = [];
   pendingAddedImageIds = [];
   pendingRemovedImageIds = [];
+  animateModalClose(els.taskModal);
 }
 
 // Settings & Columns Modal
@@ -553,11 +616,12 @@ function renderColumnsManager() {
 
 function openSettingsModal() {
   renderColumnsManager();
+  els.settingsModal.classList.remove('is-closing');
   els.settingsModal.classList.remove('hidden');
 }
 
 function closeSettingsModal() {
-  els.settingsModal.classList.add('hidden');
+  animateModalClose(els.settingsModal);
 }
 
 // Event Wiring
@@ -649,13 +713,27 @@ els.board.addEventListener('click', (e) => {
     e.stopPropagation();
     const taskId = advBtn.dataset.advanceId;
     const prevTask = state.tasks.find((t) => t.id === taskId);
-    const nextState = advanceTaskColumn(state, taskId);
-    const updatedTask = nextState.tasks.find((t) => t.id === taskId);
-    const targetCol = nextState.columns.find((c) => c.id === updatedTask?.columnId);
-    setState(nextState);
-    if (prevTask && targetCol) {
-      maybeCelebrateDone(prevTask.columnId, targetCol.id, nextState);
-      showToast(`Moved ${prevTask.key} -> ${targetCol.title}`);
+    if (!prevTask) return;
+
+    const commitAdvance = () => {
+      const nextState = advanceTaskColumn(state, taskId);
+      const updatedTask = nextState.tasks.find((t) => t.id === taskId);
+      const targetCol = nextState.columns.find((c) => c.id === updatedTask?.columnId);
+      pendingCardAnim = { taskId, type: 'land' };
+      pendingBumpColumns = new Set([prevTask.columnId, targetCol?.id].filter(Boolean));
+      setState(nextState);
+      if (targetCol) {
+        maybeCelebrateDone(prevTask.columnId, targetCol.id, nextState);
+        showToast(`Moved ${prevTask.key} -> ${targetCol.title}`);
+      }
+    };
+
+    const cardEl = advBtn.closest('.task-card');
+    if (cardEl && !prefersReducedMotion()) {
+      cardEl.classList.add('anim-exit-right');
+      setTimeout(commitAdvance, 115);
+    } else {
+      commitAdvance();
     }
     return;
   }
@@ -670,6 +748,7 @@ els.board.addEventListener('click', (e) => {
     const task = state.tasks.find((t) => t.id === taskId);
     if (task) {
       const nextDesc = toggleChecklistItem(task.description, idx);
+      pendingCheckAnim = { taskId, idx };
       setState(updateTask(state, taskId, { description: nextDesc }));
     }
     return;
@@ -721,6 +800,10 @@ attachBoardDnD(els.board, {
       const insertIdx = targetIdx === -1 ? bucketWithoutDragged.length : targetIdx + (position === 'after' ? 1 : 0);
 
       const nextState = moveTask(state, taskId, columnId, targetPriority, insertIdx);
+      pendingCardAnim = { taskId, type: 'land' };
+      if (dragged.columnId !== columnId) {
+        pendingBumpColumns = new Set([dragged.columnId, columnId]);
+      }
       setState(nextState);
       maybeCelebrateDone(dragged.columnId, columnId, nextState);
 
@@ -736,6 +819,10 @@ attachBoardDnD(els.board, {
 
     // Dropped on empty column area -> keep existing priority
     const nextState = moveTask(state, taskId, columnId, dragged.priority, Infinity);
+    pendingCardAnim = { taskId, type: 'land' };
+    if (dragged.columnId !== columnId) {
+      pendingBumpColumns = new Set([dragged.columnId, columnId]);
+    }
     setState(nextState);
     maybeCelebrateDone(dragged.columnId, columnId, nextState);
     if (dragged.columnId !== columnId) {
@@ -764,12 +851,14 @@ els.taskColumnPicker.addEventListener('click', (e) => {
 
 els.btnRankUp.addEventListener('click', () => {
   if (!editingTaskId) return;
+  pendingCardAnim = { taskId: editingTaskId, type: 'land' };
   setState(nudgeTaskRank(state, editingTaskId, -1));
   updateModalRankControls();
 });
 
 els.btnRankDown.addEventListener('click', () => {
   if (!editingTaskId) return;
+  pendingCardAnim = { taskId: editingTaskId, type: 'land' };
   setState(nudgeTaskRank(state, editingTaskId, 1));
   updateModalRankControls();
 });
@@ -843,6 +932,8 @@ els.taskDescPreview.addEventListener('click', (e) => {
   const idx = Number(checkBtn.dataset.checkIdx);
   els.taskDescInput.value = toggleChecklistItem(els.taskDescInput.value, idx);
   renderNotesPreview();
+  const nextBtn = els.taskDescPreview.querySelector(`.md-check-btn[data-check-idx="${idx}"]`);
+  nextBtn?.closest('.md-check-item')?.classList.add('anim-check');
 });
 
 els.taskPhotoInput.addEventListener('change', async (e) => {
@@ -938,6 +1029,10 @@ els.taskForm.addEventListener('submit', (e) => {
     if (pendingRemovedImageIds.length > 0) {
       deleteImagesData(pendingRemovedImageIds);
     }
+    pendingCardAnim = { taskId: editingTaskId, type: 'land' };
+    if (prevTask && prevTask.columnId !== modalColumnId) {
+      pendingBumpColumns = new Set([prevTask.columnId, modalColumnId]);
+    }
     setState(nextState);
     if (prevTask) {
       maybeCelebrateDone(prevTask.columnId, modalColumnId, nextState);
@@ -953,6 +1048,8 @@ els.taskForm.addEventListener('submit', (e) => {
       columnId: modalColumnId,
     });
     activeColumnId = modalColumnId;
+    pendingCardAnim = { taskId: task.id, type: 'enter' };
+    pendingBumpColumns = new Set([modalColumnId]);
     setState(nextState);
     showToast(`Created ${task.key}`);
   }
@@ -968,6 +1065,7 @@ els.btnDeleteTask.addEventListener('click', () => {
     ...pendingAddedImageIds,
   ];
   deleteImagesData(imageIdsToDelete);
+  pendingBumpColumns = new Set([task.columnId]);
   setState(deleteTask(state, editingTaskId));
   closeTaskModal({ discardPending: false });
   showToast(`Deleted ${task.key}`);
