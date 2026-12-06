@@ -5,9 +5,11 @@ import {
   advanceTaskColumn,
   clearAllTasks,
   clearSampleTasks,
+  createId,
   deleteColumn,
   deleteTask,
   exportStateJson,
+  extractImportedMedia,
   formatDueBadge,
   getColumnTasks,
   getLocalDateString,
@@ -25,6 +27,15 @@ import {
 } from './store.js';
 import { attachBoardDnD } from './dnd.js';
 import { launchConfetti } from './confetti.js';
+import {
+  clearAllImagesData,
+  compressImageFile,
+  deleteImagesData,
+  getCachedImageData,
+  getImageData,
+  getImagesMap,
+  saveImageData,
+} from './media.js';
 
 const THEME_KEY = 'life-jira-theme';
 
@@ -35,6 +46,11 @@ let priorityFilter = 'all';
 let editingTaskId = null;
 let modalPriority = 'medium';
 let modalColumnId = activeColumnId;
+let modalImages = [];
+let pendingAddedImageIds = [];
+let pendingRemovedImageIds = [];
+let lightboxImages = [];
+let lightboxIndex = 0;
 let toastTimer = null;
 
 // DOM refs
@@ -63,6 +79,8 @@ const els = {
   taskDescInput: document.getElementById('task-desc-input'),
   taskDueInput: document.getElementById('task-due-input'),
   duePresets: document.getElementById('due-presets'),
+  taskPhotoInput: document.getElementById('task-photo-input'),
+  taskPhotosGrid: document.getElementById('task-photos-grid'),
   taskPriorityPicker: document.getElementById('task-priority-picker'),
   taskColumnPicker: document.getElementById('task-column-picker'),
   rankControls: document.getElementById('rank-controls'),
@@ -83,6 +101,14 @@ const els = {
   btnExport: document.getElementById('btn-export'),
   inputImport: document.getElementById('input-import'),
   btnResetEmpty: document.getElementById('btn-reset-empty'),
+
+  // Lightbox
+  lightboxModal: document.getElementById('lightbox-modal'),
+  lightboxImg: document.getElementById('lightbox-img'),
+  lightboxCaption: document.getElementById('lightbox-caption'),
+  btnCloseLightbox: document.getElementById('btn-close-lightbox'),
+  btnLightboxPrev: document.getElementById('btn-lightbox-prev'),
+  btnLightboxNext: document.getElementById('btn-lightbox-next'),
 
   toast: document.getElementById('toast'),
 };
@@ -208,6 +234,30 @@ function render() {
                     </button>`
                   : '';
 
+                const taskImages = Array.isArray(task.images) ? task.images : [];
+                let thumbsHtml = '';
+                if (taskImages.length > 0) {
+                  const previewList = taskImages.slice(0, 3);
+                  const extraCount = taskImages.length - previewList.length;
+                  thumbsHtml = `
+                    <div class="card-thumbs">
+                      ${previewList
+                        .map((img, idx) => {
+                          const src = getCachedImageData(img.id);
+                          return `<button type="button" class="card-thumb-btn" data-open-photo-task="${escapeHtml(task.id)}" data-open-photo-idx="${idx}" aria-label="View photo ${idx + 1}">
+                            ${src ? `<img src="${src}" alt="${escapeHtml(img.name)}" loading="lazy" />` : ''}
+                          </button>`;
+                        })
+                        .join('')}
+                      ${
+                        extraCount > 0
+                          ? `<button type="button" class="card-thumb-more" data-open-photo-task="${escapeHtml(task.id)}" data-open-photo-idx="3" aria-label="View ${extraCount} more photos">+${extraCount}</button>`
+                          : ''
+                      }
+                    </div>
+                  `;
+                }
+
                 return `
                   <article class="task-card priority-${escapeHtml(task.priority)}" data-task-id="${escapeHtml(task.id)}" data-priority="${escapeHtml(task.priority)}" tabindex="0">
                     <div class="card-top">
@@ -226,6 +276,7 @@ function render() {
                         ? `<p class="card-desc">${escapeHtml(task.description)}</p>`
                         : ''
                     }
+                    ${thumbsHtml}
                     ${
                       dueHtml || advanceHtml
                         ? `<div class="card-actions">${dueHtml}${advanceHtml}</div>`
@@ -308,10 +359,65 @@ function updateModalRankControls() {
   els.btnRankDown.disabled = idx >= bucket.length - 1;
 }
 
+function renderModalPhotos() {
+  els.taskPhotosGrid.classList.toggle('hidden', modalImages.length === 0);
+  if (modalImages.length === 0) {
+    els.taskPhotosGrid.innerHTML = '';
+    return;
+  }
+
+  els.taskPhotosGrid.innerHTML = modalImages
+    .map((img, idx) => {
+      const src = getCachedImageData(img.id);
+      return `
+        <div class="photo-thumb-wrap">
+          <button type="button" class="photo-thumb-btn" data-modal-photo-idx="${idx}" aria-label="Preview photo ${idx + 1}">
+            ${src ? `<img class="photo-thumb-img" src="${src}" alt="${escapeHtml(img.name)}" />` : ''}
+          </button>
+          <button type="button" class="photo-remove-btn" data-remove-photo-id="${escapeHtml(img.id)}" aria-label="Remove photo">&times;</button>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+async function openLightbox(imagesList, startIdx = 0) {
+  if (!Array.isArray(imagesList) || imagesList.length === 0) return;
+  lightboxImages = imagesList;
+  lightboxIndex = Math.max(0, Math.min(startIdx, imagesList.length - 1));
+  await renderLightbox();
+  els.lightboxModal.classList.remove('hidden');
+}
+
+async function renderLightbox() {
+  const item = lightboxImages[lightboxIndex];
+  if (!item) return;
+  const src = getCachedImageData(item.id) || (await getImageData(item.id));
+  els.lightboxImg.src = src || '';
+  els.lightboxImg.alt = item.name || 'Task attachment';
+  els.lightboxCaption.textContent =
+    lightboxImages.length > 1
+      ? `${lightboxIndex + 1} / ${lightboxImages.length} · ${item.name || 'Photo'}`
+      : item.name || 'Photo';
+
+  const hasMulti = lightboxImages.length > 1;
+  els.btnLightboxPrev.classList.toggle('hidden', !hasMulti);
+  els.btnLightboxNext.classList.toggle('hidden', !hasMulti);
+}
+
+function closeLightbox() {
+  els.lightboxModal.classList.add('hidden');
+  els.lightboxImg.src = '';
+  lightboxImages = [];
+}
+
 function openCreateTaskModal(defaultColId = activeColumnId) {
   editingTaskId = null;
   modalColumnId = defaultColId || getSortedColumns(state)[0]?.id;
   modalPriority = priorityFilter !== 'all' ? priorityFilter : 'medium';
+  modalImages = [];
+  pendingAddedImageIds = [];
+  pendingRemovedImageIds = [];
 
   els.taskModalTitle.textContent = 'New Task';
   els.taskModalKey.classList.add('hidden');
@@ -319,10 +425,12 @@ function openCreateTaskModal(defaultColId = activeColumnId) {
   els.taskTitleInput.value = '';
   els.taskDescInput.value = '';
   els.taskDueInput.value = '';
+  els.taskPhotoInput.value = '';
   els.btnDeleteTask.classList.add('hidden');
   els.btnSaveTask.textContent = 'Create Task';
 
   renderModalPickers();
+  renderModalPhotos();
   updateModalRankControls();
   els.taskModal.classList.remove('hidden');
   requestAnimationFrame(() => els.taskTitleInput.focus());
@@ -335,6 +443,9 @@ function openEditTaskModal(taskId) {
   editingTaskId = task.id;
   modalColumnId = task.columnId;
   modalPriority = task.priority;
+  modalImages = Array.isArray(task.images) ? task.images.map((img) => ({ ...img })) : [];
+  pendingAddedImageIds = [];
+  pendingRemovedImageIds = [];
 
   els.taskModalTitle.textContent = 'Edit Task';
   els.taskModalKey.textContent = task.key;
@@ -343,17 +454,31 @@ function openEditTaskModal(taskId) {
   els.taskTitleInput.value = task.title;
   els.taskDescInput.value = task.description || '';
   els.taskDueInput.value = task.dueDate || '';
+  els.taskPhotoInput.value = '';
   els.btnDeleteTask.classList.remove('hidden');
   els.btnSaveTask.textContent = 'Save';
 
   renderModalPickers();
+  renderModalPhotos();
   updateModalRankControls();
   els.taskModal.classList.remove('hidden');
+
+  if (modalImages.some((img) => !getCachedImageData(img.id))) {
+    getImagesMap(modalImages.map((img) => img.id)).then(() => {
+      if (editingTaskId === task.id) renderModalPhotos();
+    });
+  }
 }
 
-function closeTaskModal() {
+function closeTaskModal({ discardPending = true } = {}) {
+  if (discardPending && pendingAddedImageIds.length > 0) {
+    deleteImagesData(pendingAddedImageIds);
+  }
   els.taskModal.classList.add('hidden');
   editingTaskId = null;
+  modalImages = [];
+  pendingAddedImageIds = [];
+  pendingRemovedImageIds = [];
 }
 
 // Settings & Columns Modal
@@ -486,6 +611,16 @@ els.board.addEventListener('click', (e) => {
 
   if (e.target.closest('.drag-handle')) return;
 
+  const photoBtn = e.target.closest('[data-open-photo-task]');
+  if (photoBtn) {
+    e.stopPropagation();
+    const task = state.tasks.find((t) => t.id === photoBtn.dataset.openPhotoTask);
+    if (task && Array.isArray(task.images) && task.images.length > 0) {
+      openLightbox(task.images, Number(photoBtn.dataset.openPhotoIdx) || 0);
+    }
+    return;
+  }
+
   const card = e.target.closest('.task-card');
   if (card) {
     openEditTaskModal(card.dataset.taskId);
@@ -577,12 +712,85 @@ els.duePresets.addEventListener('click', (e) => {
   els.taskDueInput.value = offset === 'clear' ? '' : getLocalDateString(Number(offset));
 });
 
+els.taskPhotoInput.addEventListener('change', async (e) => {
+  const files = Array.from(e.target.files || []);
+  if (files.length === 0) return;
+
+  showToast(files.length === 1 ? 'Adding photo...' : `Adding ${files.length} photos...`);
+  let added = 0;
+
+  for (const file of files) {
+    if (!file.type.startsWith('image/')) continue;
+    try {
+      const dataUrl = await compressImageFile(file);
+      const id = createId('img');
+      await saveImageData(id, dataUrl);
+      modalImages.push({
+        id,
+        name: file.name || 'Photo',
+        createdAt: Date.now(),
+      });
+      pendingAddedImageIds.push(id);
+      added++;
+    } catch {
+      // Skip unreadable files gracefully
+    }
+  }
+
+  els.taskPhotoInput.value = '';
+  renderModalPhotos();
+  if (added > 0) {
+    showToast(added === 1 ? 'Photo added' : `${added} photos added`);
+  } else {
+    showToast('Could not read photo');
+  }
+});
+
+els.taskPhotosGrid.addEventListener('click', (e) => {
+  const removeBtn = e.target.closest('[data-remove-photo-id]');
+  if (removeBtn) {
+    const imgId = removeBtn.dataset.removePhotoId;
+    modalImages = modalImages.filter((img) => img.id !== imgId);
+    if (pendingAddedImageIds.includes(imgId)) {
+      pendingAddedImageIds = pendingAddedImageIds.filter((id) => id !== imgId);
+      deleteImagesData([imgId]);
+    } else {
+      pendingRemovedImageIds.push(imgId);
+    }
+    renderModalPhotos();
+    return;
+  }
+
+  const previewBtn = e.target.closest('[data-modal-photo-idx]');
+  if (previewBtn) {
+    openLightbox(modalImages, Number(previewBtn.dataset.modalPhotoIdx) || 0);
+  }
+});
+
+els.btnCloseLightbox.addEventListener('click', closeLightbox);
+els.lightboxModal.addEventListener('click', (e) => {
+  if (e.target === els.lightboxModal || e.target.classList.contains('lightbox-stage')) {
+    closeLightbox();
+  }
+});
+els.btnLightboxPrev.addEventListener('click', () => {
+  if (lightboxImages.length <= 1) return;
+  lightboxIndex = (lightboxIndex - 1 + lightboxImages.length) % lightboxImages.length;
+  renderLightbox();
+});
+els.btnLightboxNext.addEventListener('click', () => {
+  if (lightboxImages.length <= 1) return;
+  lightboxIndex = (lightboxIndex + 1) % lightboxImages.length;
+  renderLightbox();
+});
+
 els.taskForm.addEventListener('submit', (e) => {
   e.preventDefault();
   const title = els.taskTitleInput.value.trim();
   if (!title) return;
   const description = els.taskDescInput.value;
   const dueDate = els.taskDueInput.value;
+  const images = modalImages.map((img) => ({ ...img }));
 
   if (editingTaskId) {
     const prevTask = state.tasks.find((t) => t.id === editingTaskId);
@@ -590,9 +798,13 @@ els.taskForm.addEventListener('submit', (e) => {
       title,
       description,
       dueDate,
+      images,
       priority: modalPriority,
       columnId: modalColumnId,
     });
+    if (pendingRemovedImageIds.length > 0) {
+      deleteImagesData(pendingRemovedImageIds);
+    }
     setState(nextState);
     if (prevTask) {
       maybeCelebrateDone(prevTask.columnId, modalColumnId, nextState);
@@ -603,6 +815,7 @@ els.taskForm.addEventListener('submit', (e) => {
       title,
       description,
       dueDate,
+      images,
       priority: modalPriority,
       columnId: modalColumnId,
     });
@@ -610,15 +823,20 @@ els.taskForm.addEventListener('submit', (e) => {
     setState(nextState);
     showToast(`Created ${task.key}`);
   }
-  closeTaskModal();
+  closeTaskModal({ discardPending: false });
 });
 
 els.btnDeleteTask.addEventListener('click', () => {
   if (!editingTaskId) return;
   const task = state.tasks.find((t) => t.id === editingTaskId);
   if (!task) return;
+  const imageIdsToDelete = [
+    ...(Array.isArray(task.images) ? task.images.map((img) => img.id) : []),
+    ...pendingAddedImageIds,
+  ];
+  deleteImagesData(imageIdsToDelete);
   setState(deleteTask(state, editingTaskId));
-  closeTaskModal();
+  closeTaskModal({ discardPending: false });
   showToast(`Deleted ${task.key}`);
 });
 
@@ -683,8 +901,12 @@ els.addColumnForm.addEventListener('submit', (e) => {
   showToast(`Added "${title}"`);
 });
 
-els.btnExport.addEventListener('click', () => {
-  const json = exportStateJson(state);
+els.btnExport.addEventListener('click', async () => {
+  const allImageIds = state.tasks.flatMap((t) =>
+    Array.isArray(t.images) ? t.images.map((img) => img.id) : []
+  );
+  const mediaMap = allImageIds.length > 0 ? await getImagesMap(allImageIds) : null;
+  const json = exportStateJson(state, mediaMap);
   const blob = new Blob([json], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -702,6 +924,14 @@ els.inputImport.addEventListener('change', async (e) => {
   try {
     const text = await file.text();
     const imported = importStateJson(text);
+    const mediaMap = extractImportedMedia(text);
+    await Promise.all(
+      Object.entries(mediaMap).map(([id, dataUrl]) =>
+        typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')
+          ? saveImageData(id, dataUrl)
+          : Promise.resolve()
+      )
+    );
     setState(imported);
     showToast(`Imported ${imported.tasks.length} tasks`);
     closeSettingsModal();
@@ -714,6 +944,7 @@ els.inputImport.addEventListener('change', async (e) => {
 
 els.btnResetEmpty.addEventListener('click', () => {
   if (window.confirm('Clear all tasks from this device?')) {
+    clearAllImagesData();
     setState(clearAllTasks(state));
     closeSettingsModal();
     showToast('All tasks cleared');
@@ -722,6 +953,19 @@ els.btnResetEmpty.addEventListener('click', () => {
 
 // Global shortcuts
 window.addEventListener('keydown', (e) => {
+  if (!els.lightboxModal.classList.contains('hidden')) {
+    if (e.key === 'Escape') {
+      closeLightbox();
+    } else if (e.key === 'ArrowLeft' && lightboxImages.length > 1) {
+      lightboxIndex = (lightboxIndex - 1 + lightboxImages.length) % lightboxImages.length;
+      renderLightbox();
+    } else if (e.key === 'ArrowRight' && lightboxImages.length > 1) {
+      lightboxIndex = (lightboxIndex + 1) % lightboxImages.length;
+      renderLightbox();
+    }
+    return;
+  }
+
   if (e.key === 'Escape') {
     closeTaskModal();
     closeSettingsModal();
@@ -749,5 +993,15 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+async function hydrateStoredImages() {
+  const ids = state.tasks.flatMap((t) =>
+    Array.isArray(t.images) ? t.images.map((img) => img.id) : []
+  );
+  if (ids.length === 0) return;
+  await getImagesMap(ids);
+  render();
+}
+
 initTheme();
 render();
+hydrateStoredImages();

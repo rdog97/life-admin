@@ -22,6 +22,24 @@ export function normalizeDueDate(value) {
   return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : '';
 }
 
+export function normalizeImages(images) {
+  if (!Array.isArray(images)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of images) {
+    if (!item || typeof item !== 'object') continue;
+    const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : '';
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : 'Photo',
+      createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now(),
+    });
+  }
+  return out;
+}
+
 export function getLocalDateString(offsetDays = 0, baseDate = new Date()) {
   const d = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate() + offsetDays);
   const y = d.getFullYear();
@@ -218,7 +236,10 @@ export function getPriorityBucket(state, columnId, priority) {
     .sort(compareTasks);
 }
 
-export function addTask(state, { title, description = '', columnId, priority = 'medium', dueDate = '' }) {
+export function addTask(
+  state,
+  { title, description = '', columnId, priority = 'medium', dueDate = '', images = [] }
+) {
   const cleanTitle = title.trim();
   if (!cleanTitle) throw new Error('Task title is required');
 
@@ -239,6 +260,7 @@ export function addTask(state, { title, description = '', columnId, priority = '
     columnId: validColId,
     priority: validPriority,
     dueDate: normalizeDueDate(dueDate),
+    images: normalizeImages(images),
     rank: bucket.length,
     createdAt: now,
     updatedAt: now,
@@ -284,6 +306,8 @@ export function updateTask(state, taskId, updates) {
             updates.description !== undefined ? updates.description.trim() : t.description,
           dueDate:
             updates.dueDate !== undefined ? normalizeDueDate(updates.dueDate) : normalizeDueDate(t.dueDate),
+          images:
+            updates.images !== undefined ? normalizeImages(updates.images) : normalizeImages(t.images),
           columnId: nextColumnId,
           priority: nextPriority,
           rank: targetBucketSize,
@@ -458,16 +482,28 @@ export function clearAllTasks(state) {
   };
 }
 
-export function exportStateJson(state) {
-  return JSON.stringify(
-    {
-      app: 'ryans-life',
-      exportedAt: new Date().toISOString(),
-      state,
-    },
-    null,
-    2
-  );
+export function exportStateJson(state, mediaMap = null) {
+  const payload = {
+    app: 'ryans-life',
+    exportedAt: new Date().toISOString(),
+    state,
+  };
+  if (mediaMap && Object.keys(mediaMap).length > 0) {
+    payload.media = mediaMap;
+  }
+  return JSON.stringify(payload, null, 2);
+}
+
+export function extractImportedMedia(rawText) {
+  try {
+    const parsed = JSON.parse(rawText);
+    if (parsed && parsed.media && typeof parsed.media === 'object') {
+      return parsed.media;
+    }
+  } catch {
+    // Ignore
+  }
+  return {};
 }
 
 export function importStateJson(rawText) {
@@ -511,6 +547,7 @@ export function importStateJson(rawText) {
         title: t.title.trim(),
         description: typeof t.description === 'string' ? t.description.trim() : '',
         dueDate: normalizeDueDate(t.dueDate),
+        images: normalizeImages(t.images),
         columnId: validColIds.has(t.columnId) ? t.columnId : fallbackColId,
         priority: PRIORITIES.includes(t.priority) ? t.priority : 'medium',
         rank: typeof t.rank === 'number' ? t.rank : idx,

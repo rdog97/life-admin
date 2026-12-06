@@ -8,6 +8,7 @@ import {
   deleteColumn,
   deleteTask,
   exportStateJson,
+  extractImportedMedia,
   formatDueBadge,
   getColumnTasks,
   getPriorityBucket,
@@ -147,7 +148,7 @@ test('updateTask, deleteTask, and clearSampleTasks work as expected', () => {
   assertEqual(s.tasks.length, 0);
 });
 
-test('export and import JSON round-trip cleanly including dueDate', () => {
+test('export and import JSON round-trip cleanly including dueDate and images', () => {
   let s = clearAllTasks(createDefaultState());
   ({ state: s } = addTask(s, {
     title: 'Backup me',
@@ -155,15 +156,20 @@ test('export and import JSON round-trip cleanly including dueDate', () => {
     columnId: 'col_todo',
     priority: 'urgent',
     dueDate: '2026-12-15',
+    images: [{ id: 'img_1', name: 'receipt.jpg', createdAt: 12345 }],
   }));
-  const json = exportStateJson(s);
+  const json = exportStateJson(s, { img_1: 'data:image/jpeg;base64,abc' });
   const restored = importStateJson(json);
+  const media = extractImportedMedia(json);
   assertEqual(restored.columns.length, 4);
   assertEqual(restored.tasks.length, 1);
   assertEqual(restored.tasks[0].key, 'RL-6');
   assertEqual(restored.tasks[0].title, 'Backup me');
   assertEqual(restored.tasks[0].priority, 'urgent');
   assertEqual(restored.tasks[0].dueDate, '2026-12-15');
+  assertEqual(restored.tasks[0].images.length, 1);
+  assertEqual(restored.tasks[0].images[0].id, 'img_1');
+  assertEqual(media.img_1, 'data:image/jpeg;base64,abc');
 });
 
 test('formatDueBadge classifies overdue, today, tomorrow, future, and done dates', () => {

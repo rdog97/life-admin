@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ryans-life-v2';
+const CACHE_NAME = 'ryans-life-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const ASSETS = [
   './js/store.js',
   './js/dnd.js',
   './js/confetti.js',
+  './js/media.js',
   './icons/icon.svg',
   './icons/icon-180.png',
   './icons/icon-192.png',
