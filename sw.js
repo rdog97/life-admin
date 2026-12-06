@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ryans-life-v5';
+const CACHE_NAME = 'ryans-life-v6';
 const ASSETS = [
   './',
   './index.html',

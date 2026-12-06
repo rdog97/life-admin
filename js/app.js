@@ -270,7 +270,7 @@ function render() {
           : tasks
               .map((task) => {
                 const meta = PRIORITY_META[task.priority] || PRIORITY_META.medium;
-                const showRank = bucketSizes[task.priority] > 1;
+                const showRank = task.priority !== 'urgent' && bucketSizes[task.priority] > 1;
                 const due = formatDueBadge(task.dueDate, { isDone: isDoneColumn(col) });
                 const dueHtml = due
                   ? `<span class="due-badge due-${escapeHtml(due.tone)}">
@@ -432,7 +432,10 @@ function updateModalRankControls() {
   const idx = bucket.findIndex((t) => t.id === editingTaskId);
   const sameBucket = task.columnId === modalColumnId && task.priority === modalPriority;
 
-  els.rankControls.classList.toggle('hidden', !sameBucket || bucket.length <= 1);
+  els.rankControls.classList.toggle(
+    'hidden',
+    modalPriority === 'urgent' || !sameBucket || bucket.length <= 1
+  );
   els.rankPositionLabel.textContent = `#${idx + 1} of ${bucket.length}`;
   els.btnRankUp.disabled = idx <= 0;
   els.btnRankDown.disabled = idx >= bucket.length - 1;
